@@ -205,10 +205,12 @@ static int frame_length(int duid)
         return 864;
     case P25_DUID_TDU:
         return 72;
+    case P25_DUID_TSDU:
+        return 360;
     case P25_DUID_TDULC:
         return 216;
     default:
-        return 0; /* TSDU, PDU: variable, not handled */
+        return 0; /* PDU: variable, not handled */
     }
 }
 
@@ -314,6 +316,19 @@ static void parse_tdulc(p25_rx *rx)
     p25_lc_unpack(&f->lc);
 }
 
+static void parse_tsdu(p25_rx *rx)
+{
+    p25_frame *f = &rx->frame;
+    for (int i = 0; i < P25_TSDU_TSBK_COUNT; i++) {
+        int offset = NID_DIBITS + i * P25_TSBK_DIBITS;
+        int metric = p25_tsbk_decode(rx->d + offset, &f->tsbk[i]);
+        if (metric > 0) {
+            f->fec_errors += metric;
+        }
+        f->ntsbk++;
+    }
+}
+
 static void hunt(p25_rx *rx)
 {
     rx->in_frame = 0;
@@ -390,6 +405,9 @@ int p25_rx_dibit(p25_rx *rx, uint8_t dibit)
             break;
         case P25_DUID_TDULC:
             parse_tdulc(rx);
+            break;
+        case P25_DUID_TSDU:
+            parse_tsdu(rx);
             break;
         default:
             break;
