@@ -297,6 +297,65 @@ static result run(int n, double ber)
 
 /* p25_tx_ldu_ready(): the LDU's first air dibits don't change with the voice frames from there on (sent as soon as
    their frames are encoded), and not much more than that is held back */
+/* TSBK bytes with LB set and the CRC made again (CRC-CCITT over the 10 bytes, inverted) */
+static void tsbk_last_block(const uint8_t in[P25_TSBK_BYTES], uint8_t out[P25_TSBK_BYTES])
+{
+    memcpy(out, in, P25_TSBK_BYTES);
+    out[0] |= 0x80;
+    uint16_t crc = 0;
+    for (int i = 0; i < 10; i++) {
+        crc ^= (uint16_t)out[i] << 8;
+        for (int bit = 0; bit < 8; bit++) {
+            crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+        }
+    }
+    crc ^= 0xFFFF;
+    out[10] = (uint8_t)(crc >> 8);
+    out[11] = (uint8_t)crc;
+}
+
+/* A TSDU of one TSBK (LB set) and right after it a TDU: both received, the TDU's sync not taken in by the TSDU */
+static int check_tsdu_one_block(void)
+{
+    uint8_t block[P25_TSBK_BYTES];
+    uint8_t plain[32 + P25_TSBK_DIBITS];
+    uint8_t air[200 + 72];
+    tsbk_last_block(tsbk_vectors[1], block);
+    encode_tsbk_test_vector(block, plain + 32);
+    put_dibit_bits(plain, 0, 32, p25_bch63_encode((uint16_t)((NAC << 4) | P25_DUID_TSDU)) << 1);
+    put_dibit_bits(air, 0, 24, P25_SYNC);
+    int n = 24, next = 0;
+    while (next < (int)sizeof(plain)) {
+        air[n] = (n % 36 == 35) ? 2 : plain[next++];
+        n++;
+    }
+    if (n % 36 == 35) {
+        air[n++] = 2; /* the status dibit after the last data dibit */
+    }
+    n += p25_tx_tdu(air + n, NAC, 2);
+
+    p25_rx rx;
+    p25_rx_init(&rx, P25_NAC_ANY);
+    int got[4], ngot = 0, ntsbk = -1, ok = 0;
+    for (int i = 0; i < n; i++) {
+        int duid = p25_rx_dibit(&rx, air[i]);
+        if (duid >= 0 && ngot < 4) {
+            if (duid == P25_DUID_TSDU) {
+                ntsbk = rx.frame.ntsbk;
+                ok = rx.frame.tsbk[0].ok && rx.frame.tsbk[0].lb && !memcmp(rx.frame.tsbk[0].bytes, block, sizeof(block));
+            }
+            got[ngot++] = duid;
+        }
+    }
+    if (ngot != 2 || got[0] != P25_DUID_TSDU || got[1] != P25_DUID_TDU || ntsbk != 1 || !ok) {
+        printf("TSDU of one TSBK + TDU: %d units (first %X), %d TSBKs, block %s\n", ngot, ngot ? got[0] : -1, ntsbk,
+               ok ? "ok" : "BAD");
+        return 1;
+    }
+    printf("TSDU of one TSBK (LB) then a TDU: both received\n");
+    return 0;
+}
+
 static int check_ldu_ready(void)
 {
     static uint8_t a[9][18], b[9][18], la[864], lb[864];
@@ -390,6 +449,7 @@ int main(void)
 {
     int n = build();
     int fail = check_tsdu();
+    fail |= check_tsdu_one_block();
     fail |= check_ldu_ready();
     fail |= check_hdu_gap();
     printf("a call of %d dibits: HDU, %d x (LDU1, LDU2), TDULC\n", n, PAIRS);

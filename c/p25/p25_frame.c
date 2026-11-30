@@ -206,7 +206,7 @@ static int frame_length(int duid)
     case P25_DUID_TDU:
         return 72;
     case P25_DUID_TSDU:
-        return 360;
+        return 360; /* 3 TSBKs, the most; it ends at the block with LB (tsdu_blocks()) */
     case P25_DUID_TDULC:
         return 216;
     default:
@@ -316,17 +316,23 @@ static void parse_tdulc(p25_rx *rx)
     p25_lc_unpack(&f->lc);
 }
 
-static void parse_tsdu(p25_rx *rx)
+/* The TSBKs of a TSDU, each as soon as it is in; returns 1 after its last one: LB set (CRC good), or the third.
+   A TSDU has 1 to 3 blocks: reading 3 always would take in the start of the next data unit, its sync too. */
+static int tsdu_blocks(p25_rx *rx)
 {
     p25_frame *f = &rx->frame;
-    for (int i = 0; i < P25_TSDU_TSBK_COUNT; i++) {
-        int offset = NID_DIBITS + i * P25_TSBK_DIBITS;
-        int metric = p25_tsbk_decode(rx->d + offset, &f->tsbk[i]);
+    while ((f->ntsbk < P25_TSDU_TSBK_COUNT) && (rx->nd >= NID_DIBITS + (f->ntsbk + 1) * P25_TSBK_DIBITS)) {
+        p25_tsbk *t = &f->tsbk[f->ntsbk];
+        int metric = p25_tsbk_decode(rx->d + NID_DIBITS + f->ntsbk * P25_TSBK_DIBITS, t);
+        f->ntsbk++;
         if (metric > 0) {
             f->fec_errors += metric;
         }
-        f->ntsbk++;
+        if (t->ok && t->lb) {
+            return 1;
+        }
     }
+    return f->ntsbk == P25_TSDU_TSBK_COUNT;
 }
 
 static void hunt(p25_rx *rx)
@@ -394,6 +400,13 @@ int p25_rx_dibit(p25_rx *rx, uint8_t dibit)
             return f->duid;
         }
     }
+    if (rx->len && (f->duid == P25_DUID_TSDU)) {
+        if (!tsdu_blocks(rx)) {
+            return -1;
+        }
+        hunt(rx);
+        return f->duid;
+    }
     if (rx->len && rx->pos >= rx->len) {
         switch (f->duid) {
         case P25_DUID_LDU1:
@@ -405,9 +418,6 @@ int p25_rx_dibit(p25_rx *rx, uint8_t dibit)
             break;
         case P25_DUID_TDULC:
             parse_tdulc(rx);
-            break;
-        case P25_DUID_TSDU:
-            parse_tsdu(rx);
             break;
         default:
             break;

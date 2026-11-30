@@ -60,11 +60,15 @@
 - 集群控制信道（P25_C4FM-CC_BEE0014C_IF.wav）：54 秒 725 个 TSDU，NID 全部解出（NAC 140）
 - 所以 BCH 的方向、RS 的符号顺序、LDU / HDU 的字段位置和交织表都对
 
-## Phase I 集群跟踪扩展（只接收）
+## Phase 1 集群控制信道（只接收）
 
-在 0.10.1 基线上增加 TSDU 中最多 3 个 TSBK 的解码、CRC 校验、FDMA 频段计划解析和组呼授权跟踪。电台只在 P25
-信道标记为“仅接收”时跟随一个语音信道，并在 TDU 或 400 ms 无语音数据后返回控制信道；不会注册、关联或发射。
-协议单元测试通过；完整固件目标构建、真实集群信道及 DM-32UV 射频调谐验证仍待完成；不含 Phase II。
+`c/p25/p25_tsbk.c`：TSDU 里的 TSBK（1/2 速率网格码的 Viterbi 译码、去交织、CRC-CCITT）；TSDU 有 1 ～ 3 个 TSBK，
+接收到 LB 置位的那一块就结束，不会吞掉下一个数据单元的同步。`c/p25/p25_trunking.c`：IDEN_UP / IDEN_UP_VU 频段
+计划（信道号 → 频率）和三种组呼授权（GRP_V_CH_GRANT、_UPDT、_UPDT_EXP）。只解析标准消息（MFID 0）。
+
+集群控制信道录音（P25_C4FM-CC_BEE0014C_IF.wav）：725 个 TSDU 都是 3 块，2175 个 TSBK 全部通过 CRC，LB 都在第 3 块；
+解出 8 条频段计划（如 851.00625 MHz 起、6.25 kHz 步进）；这段录音里没有标准的组呼授权（0x00 号都是 MFID 0x90 的
+厂家消息）。主机测试另有 1 块的 TSDU 后接 TDU。
 
 **和参照解码器比**（Pavel Yazev 的 imbe_vocoder，GPL，只在电脑上当对照，`c/build.sh ref`）：
 
